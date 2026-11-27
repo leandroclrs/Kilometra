@@ -74,6 +74,22 @@ function dataDeHoje() {
 }
 
 
+// Limites do odômetro para um abastecimento do veículo em determinada data:
+// não pode ser menor que o do abastecimento anterior nem maior que o do posterior
+function limitesOdometro(carroId, data) {
+
+    const registros = registrosAbastecimento[carroId] || [];
+
+    const anteriores = registros.filter(reg => reg.data <= data).map(reg => reg.km);
+    const posteriores = registros.filter(reg => reg.data > data).map(reg => reg.km);
+
+    return {
+        minimo: anteriores.length ? Math.max(...anteriores) : 0,
+        maximo: posteriores.length ? Math.min(...posteriores) : null
+    };
+}
+
+
 // Lista única com todos os abastecimentos, do mais recente ao mais antigo
 function todosAbastecimentos() {
 
@@ -260,10 +276,10 @@ function mostrarAbastecimentos(event) {
 
 function criarBlocoAbastecimento(carro) {
 
-    // Do mais recente ao mais antigo
-    const registros = [...registrosAbastecimento[carro.id]].sort(
-        (a, b) => b.data.localeCompare(a.data)
-    );
+    // Do mais recente ao mais antigo (guarda a posição original para poder excluir)
+    const registros = registrosAbastecimento[carro.id]
+        .map((reg, indice) => ({ ...reg, indice: indice }))
+        .sort((a, b) => b.data.localeCompare(a.data));
 
     const totalLitros = registros.reduce(
         (soma, reg) => soma + reg.litros, 0
@@ -295,6 +311,15 @@ function criarBlocoAbastecimento(carro) {
                 ${formatarMoeda(reg.litros * reg.precoLitro)}
             </td>
 
+            <td class="direita">
+                <button
+                    class="botao-excluir"
+                    onclick="excluirAbastecimento('${carro.id}', ${reg.indice})"
+                >
+                    Excluir
+                </button>
+            </td>
+
         </tr>
 
     `).join("");
@@ -314,7 +339,7 @@ function criarBlocoAbastecimento(carro) {
                     </h2>
 
                     <p>
-                        Consumo médio: ${carro.consumoMedioKmPorLitro} km/L
+                        Consumo médio: ${carro.consumoMedioKmPorLitro ? carro.consumoMedioKmPorLitro + " km/L" : "-"}
                     </p>
 
                 </div>
@@ -350,6 +375,7 @@ function criarBlocoAbastecimento(carro) {
                             <th class="direita">Volume</th>
                             <th class="direita">Preço/L</th>
                             <th class="direita">Total</th>
+                            <th></th>
                         </tr>
 
                     </thead>
@@ -365,6 +391,26 @@ function criarBlocoAbastecimento(carro) {
         </div>
 
     `;
+}
+
+
+/* ----------------------------- */
+/* Excluir abastecimento         */
+/* ----------------------------- */
+
+function excluirAbastecimento(carroId, indice) {
+
+    if (!confirm("Deseja realmente excluir este abastecimento?")) {
+        return;
+    }
+
+    const registros = registrosAbastecimento[carroId];
+
+    if (registros && registros[indice]) {
+        registros.splice(indice, 1);
+    }
+
+    mostrarAbastecimentos();
 }
 
 
@@ -409,7 +455,7 @@ function mostrarNovoAbastecimento() {
 
                 <label for="abast-carro">Veículo</label>
 
-                <select id="abast-carro">
+                <select id="abast-carro" onchange="atualizarDicaOdometro()">
 
                     <option value="">Selecione um veículo</option>
 
@@ -435,6 +481,7 @@ function mostrarNovoAbastecimento() {
                         id="abast-data"
                         value="${dataDeHoje()}"
                         max="${dataDeHoje()}"
+                        onchange="atualizarDicaOdometro()"
                     >
 
                 </div>
@@ -450,6 +497,8 @@ function mostrarNovoAbastecimento() {
                         min="0"
                         placeholder="Ex.: 54800"
                     >
+
+                    <small id="abast-km-dica" class="dica-campo"></small>
 
                 </div>
 
@@ -529,6 +578,33 @@ function mostrarNovoAbastecimento() {
 }
 
 
+// Mostra abaixo do campo o menor odômetro aceito para o veículo e a data escolhidos
+function atualizarDicaOdometro() {
+
+    const dica = document.getElementById("abast-km-dica");
+
+    const carroId = document.getElementById("abast-carro").value;
+    const data = document.getElementById("abast-data").value;
+
+    if (!carroId || !data) {
+        dica.textContent = "";
+        return;
+    }
+
+    const { minimo, maximo } = limitesOdometro(carroId, data);
+
+    let texto = minimo > 0
+        ? "Informe " + minimo.toLocaleString("pt-BR") + " km ou mais"
+        : "Primeiro abastecimento deste veículo";
+
+    if (maximo !== null) {
+        texto += ", até " + maximo.toLocaleString("pt-BR") + " km";
+    }
+
+    dica.textContent = texto + ".";
+}
+
+
 function atualizarTotalAbastecimento() {
 
     const litros = parseFloat(document.getElementById("abast-litros").value) || 0;
@@ -578,19 +654,25 @@ function salvarAbastecimento() {
     }
 
 
-    // O odômetro não pode ser menor que o de um abastecimento anterior
-    const kmAnterior = Math.max(
-        0,
-        ...registrosAbastecimento[carroId]
-            .filter(reg => reg.data <= data)
-            .map(reg => reg.km)
-    );
+    // O odômetro precisa ficar entre o abastecimento anterior e o posterior
+    const { minimo, maximo } = limitesOdometro(carroId, data);
 
-    if (km < kmAnterior) {
+    if (km < minimo) {
 
         alert(
-            "O odômetro (" + km.toLocaleString("pt-BR") + " km) é menor que o de um " +
-            "abastecimento anterior (" + kmAnterior.toLocaleString("pt-BR") + " km)."
+            "O odômetro (" + km.toLocaleString("pt-BR") + " km) é menor que o do " +
+            "abastecimento anterior (" + minimo.toLocaleString("pt-BR") + " km)."
+        );
+
+        return;
+    }
+
+    if (maximo !== null && km > maximo) {
+
+        alert(
+            "O odômetro (" + km.toLocaleString("pt-BR") + " km) é maior que o de um " +
+            "abastecimento posterior (" + maximo.toLocaleString("pt-BR") + " km). " +
+            "Confira a data e o odômetro."
         );
 
         return;
